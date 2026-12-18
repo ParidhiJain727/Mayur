@@ -81,7 +81,7 @@ export default function UshinaReminder({
       {open && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 z-20 mt-2 w-72 overflow-hidden rounded-xl border border-[var(--border)] bg-white shadow-lg">
+          <div className="fixed inset-x-3 z-20 mt-2 sm:absolute sm:inset-x-auto sm:right-0 sm:w-72 overflow-hidden rounded-xl border border-[var(--border)] bg-white shadow-lg">
             <div className="flex items-center gap-2 border-b border-[var(--border)] bg-amber-50 px-4 py-3">
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100 text-amber-600">
                 <HandshakeIcon width={16} height={16} />

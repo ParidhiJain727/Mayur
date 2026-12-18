@@ -106,7 +106,7 @@ export default function UdhariReminder({
       {open && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 z-20 mt-2 w-80 overflow-hidden rounded-xl border border-[var(--border)] bg-white shadow-lg">
+          <div className="fixed inset-x-3 z-20 mt-2 sm:absolute sm:inset-x-auto sm:right-0 sm:w-80 overflow-hidden rounded-xl border border-[var(--border)] bg-white shadow-lg">
             <div className="flex items-center gap-2 border-b border-[var(--border)] bg-rose-50 px-4 py-3">
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-rose-100 text-rose-600">
                 <WalletIcon width={16} height={16} />
