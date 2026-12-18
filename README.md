@@ -202,3 +202,8 @@ scripts/            # Demo data, backup restore
 
 | `npm run db:seed` | seed the admin user |
 | `npm run db:studio` | Prisma Studio (browse the DB) |
+
+## Putting it live for the shop
+
+See [deploy/GO-LIVE.md](deploy/GO-LIVE.md): setting up the shop computer, auto-start, the secure
+address for phones, backups and restoring, and changing passwords.

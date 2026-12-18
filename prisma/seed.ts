@@ -4,6 +4,20 @@ import bcrypt from "bcryptjs";
 const prisma = new PrismaClient();
 
 async function main() {
+  const DEFAULTS: Record<string, string> = {
+    ADMIN_PASSWORD: "admin123",
+    STOCK_PASSWORD: "stock123",
+    VYAPARI_PASSWORD: "vyapari123",
+    GOLD_PASSWORD: "gold123",
+  };
+  const stillDefault = Object.keys(DEFAULTS).filter((k) => !process.env[k]);
+  if (stillDefault.length) {
+    console.warn(
+      `⚠ Built-in default password in use for: ${stillDefault.join(", ")}. ` +
+        "Change these before the app is reachable from outside (npm run db:set-password -- <username>)."
+    );
+  }
+
   const username = process.env.ADMIN_USERNAME || "admin";
   const password = process.env.ADMIN_PASSWORD || "admin123";
   const name = process.env.ADMIN_NAME || "Admin";
@@ -16,7 +30,7 @@ async function main() {
     create: { username, password: hash, name, role: "admin" },
   });
 
-  console.log(`✔ Admin ready — username: "${username}", password: "${password}"`);
+  console.log(`✔ Admin ready — username: "${username}"`);
 
   // Stock-manager account: separate login that only reaches the Stock area.
   const stockUsername = process.env.STOCK_USERNAME || "stock";
@@ -31,7 +45,7 @@ async function main() {
   });
 
   console.log(
-    `✔ Stock manager ready — username: "${stockUsername}", password: "${stockPassword}"`
+    `✔ Stock manager ready — username: "${stockUsername}"`
   );
 
   // Vyapari-manager account: separate login that only reaches the Vyapari area.
@@ -52,7 +66,7 @@ async function main() {
   });
 
   console.log(
-    `✔ Vyapari manager ready — username: "${vyapariUsername}", password: "${vyapariPassword}"`
+    `✔ Vyapari manager ready — username: "${vyapariUsername}"`
   );
 
   // Gold-inventory account: separate login that only reaches the Gold Inventory area.
@@ -68,7 +82,7 @@ async function main() {
   });
 
   console.log(
-    `✔ Gold inventory manager ready — username: "${goldUsername}", password: "${goldPassword}"`
+    `✔ Gold inventory manager ready — username: "${goldUsername}"`
   );
 
   // Shop employee: can add and settle entries but only sees today's. There is

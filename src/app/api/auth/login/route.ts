@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { signSession, setSessionCookie } from "@/lib/auth";
+import { clientIp, lockedForSeconds, recordFailure, recordSuccess } from "@/lib/loginThrottle";
+
+// A real hash to compare against when the username does not exist (keeps timing even).
+const DUMMY_HASH = bcrypt.hashSync("not-a-real-password", 10);
 
 export async function POST(req: Request) {
   let body: { username?: string; password?: string };
@@ -17,15 +21,26 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false }, { status: 400 });
   }
 
-  const user = await prisma.user.findUnique({ where: { username } });
-  if (!user) {
-    return NextResponse.json({ ok: false }, { status: 401 });
+  const ip = clientIp(req);
+  const wait = lockedForSeconds(ip, username);
+  if (wait > 0) {
+    return NextResponse.json(
+      { ok: false, locked: true, retryAfter: wait },
+      { status: 429, headers: { "Retry-After": String(wait) } }
+    );
   }
 
-  const valid = await bcrypt.compare(password, user.password);
-  if (!valid) {
+  const user = await prisma.user.findUnique({ where: { username } });
+  // Compare against a throwaway hash for unknown usernames so timing does not reveal which exist.
+  const valid = await bcrypt.compare(
+    password,
+    user?.password ?? DUMMY_HASH
+  );
+  if (!user || !valid) {
+    recordFailure(ip, username);
     return NextResponse.json({ ok: false }, { status: 401 });
   }
+  recordSuccess(ip, username);
 
   const token = await signSession({
     sub: user.id,

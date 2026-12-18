@@ -9,10 +9,16 @@
  */
 import { readFileSync } from "fs";
 import { PrismaClient } from "@prisma/client";
+import { BACKUP_TABLES, modelsMissingFromBackup } from "../src/server/backupTables";
 
 const prisma = new PrismaClient();
 
 const SUPPORTED_VERSION = 1;
+
+type Delegate = {
+  deleteMany: () => Promise<unknown>;
+  createMany: (a: { data: unknown[] }) => Promise<unknown>;
+};
 
 async function main() {
   const args = process.argv.slice(2);
@@ -33,23 +39,27 @@ async function main() {
     process.exit(1);
   }
 
-  const { users, customers, collaterals, collateralItems, transactions } =
-    dump.tables;
-  // Older backups predate the Ushina / CollateralProof tables; default to empty.
-  const ushinas = dump.tables.ushinas ?? [];
-  const collateralProofs = dump.tables.collateralProofs ?? [];
-  const financierTickets = dump.tables.financierTickets ?? [];
-  const financierMappings = dump.tables.financierMappings ?? [];
-  const financierPayments = dump.tables.financierPayments ?? [];
+  const uncovered = modelsMissingFromBackup();
+  if (uncovered.length) {
+    console.error(`Restore list is out of date, missing: ${uncovered.join(", ")}. Nothing changed.`);
+    process.exit(1);
+  }
+
+  // Tables an older backup never saved. They restore as EMPTY, so say so loudly.
+  const absent = BACKUP_TABLES.filter((t) => !Array.isArray(dump.tables[t.key]));
 
   console.log(`Backup taken: ${dump.generatedAt}`);
-  console.log(
-    `Contains: ${users.length} user(s), ${customers.length} customer(s), ` +
-      `${collaterals.length} collateral(s), ${collateralItems.length} item(s), ` +
-      `${transactions.length} transaction(s), ${ushinas.length} ushina(s), ` +
-      `${collateralProofs.length} loan ID proof(s), ` +
-      `${financierTickets.length} financier ticket(s)`
-  );
+  for (const t of BACKUP_TABLES) {
+    const n = Array.isArray(dump.tables[t.key]) ? dump.tables[t.key].length : "not in this backup";
+    console.log(`  ${t.key.padEnd(24)} ${n}`);
+  }
+  if (absent.length) {
+    console.warn(
+      `\n⚠ This backup is from an older version and does NOT contain: ${absent
+        .map((t) => t.key)
+        .join(", ")}.\n  Restoring it will leave those tables empty.`
+    );
+  }
 
   if (!force) {
     console.log(
@@ -59,32 +69,20 @@ async function main() {
   }
 
   console.log("\nRestoring (this replaces ALL current data)...");
-  await prisma.$transaction(async (tx) => {
-    // Delete children before parents...
-    await tx.financierPayment.deleteMany();
-    await tx.financierCollateralMapping.deleteMany();
-    await tx.financierGirviTicket.deleteMany();
-    await tx.collateralProof.deleteMany();
-    await tx.transaction.deleteMany();
-    await tx.collateralItem.deleteMany();
-    await tx.collateral.deleteMany();
-    await tx.customer.deleteMany();
-    await tx.user.deleteMany();
-    await tx.ushina.deleteMany();
-    // ...then insert parents before children. Prisma accepts the ISO date
-    // strings and decimal strings exactly as the dump stored them.
-    await tx.user.createMany({ data: users });
-    await tx.customer.createMany({ data: customers });
-    await tx.collateral.createMany({ data: collaterals });
-    await tx.collateralItem.createMany({ data: collateralItems });
-    await tx.transaction.createMany({ data: transactions });
-    await tx.collateralProof.createMany({ data: collateralProofs });
-    await tx.financierGirviTicket.createMany({ data: financierTickets });
-    await tx.financierCollateralMapping.createMany({ data: financierMappings });
-    await tx.financierPayment.createMany({ data: financierPayments });
-    // Ushina is standalone (no FKs), so its order relative to the rest is free.
-    await tx.ushina.createMany({ data: ushinas });
-  });
+  await prisma.$transaction(
+    async (tx) => {
+      const db = tx as unknown as Record<string, Delegate>;
+      // Delete children before parents (the reverse of insert order)...
+      for (const t of [...BACKUP_TABLES].reverse()) await db[t.model].deleteMany();
+      // ...then insert parents before children. Prisma accepts the ISO date
+      // strings and decimal strings exactly as the dump stored them.
+      for (const t of BACKUP_TABLES) {
+        const rows = dump.tables[t.key] ?? [];
+        if (rows.length) await db[t.model].createMany({ data: rows });
+      }
+    },
+    { timeout: 300_000, maxWait: 30_000 }
+  );
 
   console.log("✔ Restore complete.");
 }

@@ -67,6 +67,7 @@ export const en: Dict = {
   "login.button": "Sign in",
   "login.signingIn": "Signing in…",
   "login.error": "Invalid username or password",
+  "login.locked": "Too many wrong attempts. Please wait 15 minutes and try again.",
 
   // Dashboard
   "dash.morning": "Good Morning",
@@ -952,6 +953,7 @@ export const hi: Dict = {
   "login.button": "साइन इन",
   "login.signingIn": "साइन इन हो रहा है…",
   "login.error": "गलत उपयोगकर्ता नाम या पासवर्ड",
+  "login.locked": "बहुत ज़्यादा गलत प्रयास। कृपया 15 मिनट रुककर दोबारा कोशिश करें।",
 
   // Dashboard
   "dash.morning": "सुप्रभात",

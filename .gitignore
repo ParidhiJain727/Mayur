@@ -32,3 +32,6 @@ next-env.d.ts
 
 # automatic backups (customer data — never commit)
 /backups/
+
+# runtime logs from deploy/windows/start-mayur.ps1
+/logs/

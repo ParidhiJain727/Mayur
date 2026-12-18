@@ -3,6 +3,7 @@ import path from "path";
 import { prisma } from "@/lib/prisma";
 import { getBackupData } from "@/server/queries";
 import { buildReport } from "@/server/backupReport";
+import { BACKUP_TABLES, modelsMissingFromBackup } from "@/server/backupTables";
 
 /**
  * Automatic scheduled backups.
@@ -51,56 +52,30 @@ function stamp(d: Date): string {
  * restore, so no custom (de)serialization is needed.
  */
 async function getRawDump() {
-  const [
-    users,
-    customers,
-    collaterals,
-    collateralItems,
-    transactions,
-    ushinas,
-    collateralProofs,
-    financierTickets,
-    financierMappings,
-    financierPayments,
-  ] = await Promise.all([
-      prisma.user.findMany(),
-      prisma.customer.findMany(),
-      prisma.collateral.findMany(),
-      prisma.collateralItem.findMany(),
-      prisma.transaction.findMany(),
-      prisma.ushina.findMany(),
-      prisma.collateralProof.findMany(),
-      prisma.financierGirviTicket.findMany(),
-      prisma.financierCollateralMapping.findMany(),
-      prisma.financierPayment.findMany(),
-    ]);
+  const missing = modelsMissingFromBackup();
+  if (missing.length) {
+    // Refuse rather than write a backup that quietly leaves data out.
+    throw new Error(
+      `Backup is missing table(s): ${missing.join(", ")}. Add them to src/server/backupTables.ts.`
+    );
+  }
+
+  // One repeatable-read transaction = every table is read from the same
+  // moment, so a payment saved mid-backup cannot make the files disagree.
+  const tables: Record<string, unknown[]> = {};
+  await prisma.$transaction(
+    async (tx) => {
+      const db = tx as unknown as Record<string, { findMany: () => Promise<unknown[]> }>;
+      for (const t of BACKUP_TABLES) tables[t.key] = await db[t.model].findMany();
+    },
+    { isolationLevel: "RepeatableRead", timeout: 120_000, maxWait: 30_000 }
+  );
+
   return {
     version: DUMP_VERSION,
     generatedAt: new Date(),
-    counts: {
-      users: users.length,
-      customers: customers.length,
-      collaterals: collaterals.length,
-      collateralItems: collateralItems.length,
-      transactions: transactions.length,
-      ushinas: ushinas.length,
-      collateralProofs: collateralProofs.length,
-      financierTickets: financierTickets.length,
-      financierMappings: financierMappings.length,
-      financierPayments: financierPayments.length,
-    },
-    tables: {
-      users,
-      customers,
-      collaterals,
-      collateralItems,
-      transactions,
-      ushinas,
-      collateralProofs,
-      financierTickets,
-      financierMappings,
-      financierPayments,
-    },
+    counts: Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, v.length])),
+    tables,
   };
 }
 

@@ -24,6 +24,7 @@ function LoginForm() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState(false);
+  const [locked, setLocked] = useState(false);
   const [loading, setLoading] = useState(false);
   const [sessions, setSessions] = useState<ActiveSessions | null>(null);
 
@@ -53,6 +54,7 @@ function LoginForm() {
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(false);
+    setLocked(false);
     setLoading(true);
     try {
       const res = await fetch("/api/auth/login", {
@@ -76,6 +78,7 @@ function LoginForm() {
         router.replace(dest);
         router.refresh();
       } else {
+        if (res.status === 429) setLocked(true);
         setError(true);
         setLoading(false);
       }
@@ -167,7 +170,7 @@ function LoginForm() {
 
             {error && (
               <div className="rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-600">
-                {t("login.error")}
+                {locked ? t("login.locked") : t("login.error")}
               </div>
             )}
 
