@@ -119,8 +119,8 @@ cp .env.example .env
 # 3. Start local PostgreSQL (port 5433)
 docker compose up -d
 
-# 4. Apply the schema
-npx prisma migrate dev
+# 4. Create the tables (use db push: the migration history does not build a fresh database)
+npx prisma db push
 
 # 5. Seed the admin account (uses ADMIN_* from .env)
 npm run db:seed
