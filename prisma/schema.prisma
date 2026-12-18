@@ -1,0 +1,552 @@
+// CRM MAYUR — Mortgage / Pawn-broking management system
+// Data model: Customer -> Collateral (a, b, c...) -> Transaction (interest / muddal)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Admin / owner accounts that can log into the dashboard.
+model User {
+  id        String   @id @default(cuid())
+  username  String   @unique
+  password  String // bcrypt hash
+  name      String?
+  role      String   @default("admin")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// A customer account. A single customer may hold multiple collaterals.
+model Customer {
+  id          String       @id @default(cuid())
+  name        String // customer account name
+  phone       String?
+  address     String?
+  note        String?
+  birthDate       DateTime? // customer's date of birth (optional)
+  anniversaryDate DateTime? // customer's wedding anniversary (optional)
+  isVyapari       Boolean   @default(false) // a vyapari (dealer) taking a girvi loan: collateral ids are 1, 2, 3 …
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  collaterals Collateral[]
+  udhariSales UdhariSale[]
+
+  @@index([name])
+}
+
+/// A single mortgage: money lent against a gold/silver collateral.
+/// Identified within a customer by a letter (a, b, c ... z).
+model Collateral {
+  id            String           @id @default(cuid())
+  customerId    String
+  customer      Customer         @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  identifier    String // a, b, c ... unique per customer
+  goldWeight    Decimal          @default(0) @db.Decimal(10, 3) // grams
+  silverWeight  Decimal          @default(0) @db.Decimal(10, 3) // grams
+  amountLended  Decimal          @db.Decimal(14, 2) // principal lent out (never mutated by payments)
+  interestRate  Decimal?         @db.Decimal(5, 2) // rate of interest (%) agreed at loan creation
+  borrowingDate DateTime
+  status        CollateralStatus @default(ACTIVE)
+  note          String?
+  settledAt     DateTime?
+  settledBy     String? // who marked it settled
+  signatureData String? // base64 PNG data URL of customer e-signature at release
+  settlementPhoto String? // base64 JPEG data URL of the customer's live photo taken at release
+  items         CollateralItem[]
+  transactions  Transaction[]
+  proof         CollateralProof?
+  financierMappings FinancierCollateralMapping[]
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@unique([customerId, identifier])
+  @@index([customerId])
+  @@index([status])
+  @@index([borrowingDate])
+}
+
+/// An individual jewellery piece inside a collateral.
+/// A collateral can combine many gold and/or silver items.
+model CollateralItem {
+  id           String     @id @default(cuid())
+  collateralId String
+  collateral   Collateral @relation(fields: [collateralId], references: [id], onDelete: Cascade)
+  metal        Metal
+  type         String // itemType key: necklace, chain, earrings, payal, bracelet ...
+  weight       Decimal?   @db.Decimal(10, 3) // grams (optional per-item)
+  purity       Decimal?   @db.Decimal(5, 2) // purity % (e.g. 75, 84, 91.6, 99.5 or custom)
+  quantity     Int        @default(1)
+  note         String?
+}
+
+/// A logged event against a collateral.
+/// INTEREST / MUDDAL are money-in (received). TOPUP is money-out: an extra
+/// advance on the same collateral that raises amountLended (the running principal).
+model Transaction {
+  id           String     @id @default(cuid())
+  collateralId String
+  collateral   Collateral @relation(fields: [collateralId], references: [id], onDelete: Cascade)
+  type         TxnType // INTEREST | MUDDAL (repayment) | TOPUP (extra advance)
+  amount       Decimal    @db.Decimal(14, 2)
+  date         DateTime
+  note         String?
+  // Portion of `amount` received as e-money (UPI/bank transfer) rather than hard
+  // cash. `amount` is the full payment (hardCash + eMoney); the eMoney part is
+  // mirrored as an offsetting money-out on the dashboard cash view.
+  eMoney       Decimal    @default(0) @db.Decimal(14, 2)
+  // INTEREST only: how many loan months this payment covers, and the rate (% per
+  // month) used for it. The rate may differ from the collateral's agreed rate
+  // without changing it. Outstanding months = total months - sum(months).
+  months       Int?
+  interestRate Decimal?   @db.Decimal(5, 2)
+  // Vyapari interest by period: periodsPerMonth 2 = half-monthly, 3 = one-third
+  // monthly, 1 = monthly (then `months` = periods too); `periods` = how many of
+  // them this payment covers. Null for normal monthly payments.
+  periodsPerMonth Int?
+  periods         Int?
+  createdAt    DateTime   @default(now())
+
+  @@index([collateralId])
+  @@index([type, date])
+}
+
+/// An "Ushina": an interest-free temporary loan given to a small set of
+/// trusted business partners. Unlike a mortgage it has no collateral and no
+/// customer account — just who it went to, how much, when, and an optional note.
+model Ushina {
+  id        String        @id @default(cuid())
+  name      String // business partner on the other side
+  amount    Decimal       @db.Decimal(14, 2)
+  date      DateTime
+  // OUT = interest-free loan given to a partner (money out)
+  // IN  = partner repaying a previous Ushina (money in)
+  direction UshinaDirection @default(OUT)
+  // Portion of an IN repayment received as e-money rather than hard cash; the
+  // eMoney part is mirrored as an offsetting money-out on the dashboard.
+  eMoney    Decimal         @default(0) @db.Decimal(14, 2)
+  note      String?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  @@index([date])
+}
+
+/// A single "stock up" of gold ornaments into inventory. Gold is tracked by
+/// COUNT of pieces per ornament type (e.g. 10 necklaces, 5 chains). Live stock
+/// for a type = sum of quantity across its entries.
+model GoldStockEntry {
+  id        String   @id @default(cuid())
+  type      String // jewellery type key from GOLD_TYPES (necklace, chain, …)
+  quantity  Int // number of pieces added in this stock-up
+  note      String?
+  createdBy String? // username who stocked it in
+  createdAt DateTime @default(now())
+
+  @@index([type])
+}
+
+/// A single "stock up" of silver into a numbered box (1–100). Silver is tracked
+/// by total GRAMS per box. Live weight of a box = sum of weight across its entries.
+model SilverStockEntry {
+  id        String   @id @default(cuid())
+  boxNumber Int // storage box number, 1–100
+  weight    Decimal  @db.Decimal(10, 3) // grams added in this stock-up
+  note      String?
+  createdBy String? // username who stocked it in
+  createdAt DateTime @default(now())
+
+  @@index([boxNumber])
+}
+
+/// A sale of stocked jewellery. GOLD sales deduct `quantity` pieces of `type`;
+/// SILVER sales deduct `weight` grams from `boxNumber`. `amount` is the sale
+/// value, which shows as money-in on the mortgage dashboard for the sale date.
+model Sale {
+  id        String   @id @default(cuid())
+  metal     Metal
+  type      String? // gold ornament type key (when metal = GOLD)
+  boxNumber Int? // silver box number (when metal = SILVER)
+  quantity  Int? // gold pieces sold (when metal = GOLD)
+  weight    Decimal? @db.Decimal(10, 3) // silver grams sold (when metal = SILVER)
+  amount    Decimal  @db.Decimal(14, 2) // total sale amount (hardCash + eMoney, money in)
+  // Portion of `amount` paid as e-money (UPI/bank) rather than hard cash. The
+  // eMoney part is mirrored as an offsetting money-out so the physical cash view stays balanced.
+  eMoney    Decimal  @default(0) @db.Decimal(14, 2)
+  date      DateTime
+  createdBy String? // username who recorded the sale
+  createdAt DateTime @default(now())
+
+  @@index([date])
+  @@index([type])
+  @@index([boxNumber])
+}
+
+/// A credit ("Udhari") sale of stocked jewellery to a customer. The customer
+/// pays part now (hardCash + eMoney) and owes the rest (`udhari`). The full sale
+/// value = hardCash + eMoney + udhari and shows as money-in on the dashboard;
+/// the not-yet-in-the-drawer portion (eMoney + udhari) is mirrored as money-out.
+/// Deducts stock exactly like a Sale (netted in getStockSnapshot). Identified
+/// within a customer by a "rent id" letter (a, b, c … z).
+model UdhariSale {
+  id         String   @id @default(cuid())
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  identifier String // rent id: a, b, c … unique per customer
+  metal      Metal
+  type       String? // gold ornament type key (when metal = GOLD)
+  boxNumber  Int? // silver box number (when metal = SILVER)
+  quantity   Int? // gold pieces sold (when metal = GOLD)
+  weight     Decimal? @db.Decimal(10, 3) // silver grams sold (when metal = SILVER)
+  hardCash   Decimal  @default(0) @db.Decimal(14, 2) // physical cash paid now
+  eMoney     Decimal  @default(0) @db.Decimal(14, 2) // UPI/bank portion paid now
+  udhari     Decimal  @default(0) @db.Decimal(14, 2) // amount still owed (credit)
+  date       DateTime
+  createdBy  String? // username who recorded the sale
+  // Settlement: when the owed udhari is fully collected and released with the
+  // customer's e-signature. A settled sale no longer counts toward pending, and
+  // its collected `udhari` shows as money-in on the settlement day.
+  settledAt     DateTime?
+  settledBy     String? // who marked it settled
+  signatureData String? // base64 PNG data URL of customer e-signature at settlement
+  createdAt     DateTime @default(now())
+  repayments    UdhariRepayment[]
+
+  @@unique([customerId, identifier])
+  @@index([customerId])
+  @@index([date])
+  @@index([type])
+  @@index([boxNumber])
+  @@index([settledAt])
+}
+
+/// A repayment against an Udhari sale — the customer paying down what they owe.
+/// amount = hardCash + eMoney is money-in (the eMoney slice mirrors to money-out);
+/// it reduces the sale's outstanding and shows as a "+" in that udhari's log.
+model UdhariRepayment {
+  id           String     @id @default(cuid())
+  udhariSaleId String
+  udhariSale   UdhariSale @relation(fields: [udhariSaleId], references: [id], onDelete: Cascade)
+  hardCash     Decimal    @default(0) @db.Decimal(14, 2)
+  eMoney       Decimal    @default(0) @db.Decimal(14, 2)
+  date         DateTime
+  note         String?
+  createdBy    String?
+  createdAt    DateTime   @default(now())
+
+  @@index([udhariSaleId])
+  @@index([date])
+}
+
+/// A one-off miscellaneous cash movement recorded straight on the dashboard,
+/// not tied to any customer, collateral, sale or ushina. IN = money received,
+/// OUT = money spent. Just an amount, an optional note and a date — used for
+/// petty in/out that doesn't belong to any profile.
+model MiscTransaction {
+  id        String        @id @default(cuid())
+  direction MiscDirection @default(IN)
+  amount    Decimal       @db.Decimal(14, 2)
+  note      String?
+  date      DateTime
+  createdBy String? // username who recorded it
+  createdAt DateTime      @default(now())
+
+  @@index([date])
+}
+
+enum MiscDirection {
+  IN
+  OUT
+}
+
+/// A "Vyapari" (dealer/supplier) the shop buys stock from. Kept entirely
+/// separate from Customer — dealers are suppliers, not borrowers. Each dealer
+/// has its own diary of purchase entries.
+model Dealer {
+  id        String         @id @default(cuid())
+  name      String
+  note      String?
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  entries   VyapariEntry[]
+
+  @@index([name])
+}
+
+/// One diary entry against a dealer. Exactly one of `amount` (₹) or `fineGold`
+/// (grams) is set. `direction` decides the diary column: IN (a stock purchase —
+/// what the shop received from the dealer) or OUT (reserved for payments back to
+/// the dealer). The Stock Purchase form only records IN entries.
+model VyapariEntry {
+  id        String           @id @default(cuid())
+  dealerId  String
+  dealer    Dealer           @relation(fields: [dealerId], references: [id], onDelete: Cascade)
+  direction VyapariDirection @default(IN)
+  amount    Decimal?         @db.Decimal(14, 2) // ₹ value (when this is a cash purchase)
+  fineGold  Decimal?         @db.Decimal(10, 3) // grams (when this is a fine-gold purchase)
+  note      String?
+  date      DateTime
+  createdBy String? // username who recorded it
+  createdAt DateTime         @default(now())
+
+  @@index([dealerId])
+  @@index([date])
+}
+
+enum VyapariDirection {
+  IN
+  OUT
+}
+
+enum UshinaDirection {
+  OUT
+  IN
+}
+
+enum CollateralStatus {
+  ACTIVE
+  SETTLED
+}
+
+enum Metal {
+  GOLD
+  SILVER
+}
+
+enum TxnType {
+  INTEREST
+  MUDDAL
+  TOPUP
+}
+
+/// Inventory section (separate login per metal; gold first). Group 1
+/// categories (haar, bangle, ring …) are tracked piece-wise with hallmark
+/// HUIDs. Set categories (bangle, butti, bali, kaanchain, jhumka latkan) are
+/// bought as a set under one srNo with one HUID per piece, so `huids` holds
+/// one entry per piece in order (piece 1, piece 2 …). Every field is optional.
+model InventoryItem {
+  id           String          @id @default(cuid())
+  metal        Metal           @default(GOLD)
+  category     String // category key from src/lib/inventory.ts
+  srNo         Int?
+  item         String? // item description
+  huids        String[]        @default([]) // one per piece of a set; otherwise at most one
+  quantity     Int? // number of pieces in this row
+  weight       Decimal?        @db.Decimal(10, 3) // grams (a set's total = sum of pieceWeights when given)
+  pieceWeights Json? // sets only: grams per piece, [number | null, ...] matching huids
+  purity       Decimal?        @db.Decimal(5, 2) // purity % (75, 84, 91.6, 99.5 or a custom value)
+  purchaseDate DateTime?
+  saleDate     DateTime?
+  partyName    String?
+  createdBy    String?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  sales        InventorySale[]
+  oldGoldProof OldGoldProof?
+
+  @@index([metal, category])
+}
+
+/// A sale of some pieces of a set item (e.g. 1 bangle out of a pair). Sets of
+/// 2+ pieces are sold piece by piece; such an item's `saleDate` is derived —
+/// the date of the sale that sold its last piece, null while pieces remain.
+model InventorySale {
+  id           String        @id @default(cuid())
+  itemId       String
+  item         InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  date         DateTime
+  pieces       Int // how many pieces were sold
+  pieceIndexes Int[]         @default([]) // which pieces (0-based, matching item.huids)
+  weight       Decimal?      @db.Decimal(10, 3) // grams sold (null = share of the set weight)
+  partyName    String? // sold to
+  createdBy    String?
+  createdAt    DateTime      @default(now())
+
+  @@index([itemId])
+}
+
+/// A ledger row for a Group 2 inventory category (dule+nathani, mani, tika …):
+/// date, "+" (in), "−" (out), weight and quantity. Every field is optional.
+model InventoryLedgerEntry {
+  id           String        @id @default(cuid())
+  metal        Metal         @default(GOLD)
+  category     String // category key from src/lib/inventory.ts (group 2)
+  date         DateTime?
+  plus         Decimal?      @db.Decimal(12, 3)
+  minus        Decimal?      @db.Decimal(12, 3)
+  weight       Decimal?      @db.Decimal(10, 3) // grams
+  quantity     Int?
+  createdBy    String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  oldGoldProof OldGoldProof?
+
+  @@index([metal, category])
+}
+
+/// "Old gold" bought from a person: the seller's ID-proof photo, their photo
+/// and their signature, kept for the record. Belongs to exactly one inventory
+/// item (group 1) or ledger entry (group 2). Kept out of the inventory tables
+/// so listing rows never loads the images.
+model OldGoldProof {
+  id            String                @id @default(cuid())
+  itemId        String?               @unique
+  item          InventoryItem?        @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  ledgerEntryId String?               @unique
+  ledgerEntry   InventoryLedgerEntry? @relation(fields: [ledgerEntryId], references: [id], onDelete: Cascade)
+  purchaseId    String?               @unique
+  purchase      OldGoldPurchase?      @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  idProofPhoto  String // JPEG data URL: photo of the seller's ID proof
+  sellerPhoto   String // JPEG data URL: photo of the seller
+  signature     String // PNG data URL: seller's e-signature
+  createdBy     String?
+  createdAt     DateTime              @default(now())
+}
+
+/// Optional KYC captured at Money Out when the loan is given: the customer's
+/// ID-proof photo, their photo and their signature. Each is optional. Kept in
+/// its own table so collateral lists never load the images.
+model CollateralProof {
+  id            String     @id @default(cuid())
+  collateralId  String     @unique
+  collateral    Collateral @relation(fields: [collateralId], references: [id], onDelete: Cascade)
+  idProofPhoto  String? // JPEG data URL: photo of the customer's ID proof
+  customerPhoto String? // JPEG data URL: photo of the customer
+  signature     String? // PNG data URL: customer's e-signature
+  createdBy     String?
+  createdAt     DateTime   @default(now())
+}
+
+/// Proof taken by an employee when a customer buys something: the customer's
+/// signature and a live photo. Deliberately has no link to a sale or amount;
+/// the owner matches it to the sale. Only the owner can read these back.
+model PurchaseProof {
+  id           String   @id @default(cuid())
+  customerName String
+  signature    String // PNG data URL: customer's e-signature
+  photo        String // JPEG data URL: live photo of the customer
+  note         String?
+  createdBy    String // username of the employee who captured it
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+/// Old gold ("bhangar") bought from a person: who sold it, when, and one line
+/// per ornament. The seller's ID proof, photo and signature are kept in an
+/// OldGoldProof. Totals for the Bhangar Tally come from the lines.
+model OldGoldPurchase {
+  id         String        @id @default(cuid())
+  metal      Metal         @default(GOLD)
+  srNo       Int? // purchase number (auto: next number)
+  date       DateTime
+  sellerName String?
+  createdBy  String?
+  createdAt  DateTime      @default(now())
+  lines      OldGoldLine[]
+  proof      OldGoldProof?
+
+  @@index([date])
+}
+
+/// One ornament in an old-gold purchase. `ornament` is an inventory category
+/// key, or "other" with the name typed in `ornamentOther`. Fine weight is
+/// weight × purity / 100, worked out when saved.
+model OldGoldLine {
+  id            String          @id @default(cuid())
+  purchaseId    String
+  purchase      OldGoldPurchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  position      Int             @default(0) // order within the purchase
+  ornament      String
+  ornamentOther String?
+  huid          String? // hallmark HUID, when the old piece has one
+  weight        Decimal         @db.Decimal(10, 3) // grams
+  purity        Decimal?        @db.Decimal(5, 2) // %
+  fineWeight    Decimal?        @db.Decimal(10, 3) // grams of pure gold
+  amount        Decimal?        @db.Decimal(14, 2) // ₹ paid for this ornament
+
+  @@index([purchaseId])
+}
+
+/// Re-pledging: the shop borrows from a financier against collaterals it holds
+/// (customers' or vyaparis'). One ticket = one forwarding to a financier.
+/// Interest owed to the financier runs on its own date and rate,
+/// separate from the original loans. While a ticket is ACTIVE its collaterals
+/// are "With Financier" and can't be released; settling the ticket frees them.
+model FinancierGirviTicket {
+  id            String                       @id @default(cuid())
+  financierName String
+  date          DateTime // date of borrowing from the financier
+  amount        Decimal                      @db.Decimal(14, 2) // total amount received
+  interestRate  Decimal                      @db.Decimal(5, 2) // % per YEAR (365 days), the financier's rate
+  status        FinancierTicketStatus        @default(ACTIVE)
+  settledAt     DateTime? // settlement date
+  principalPaid Decimal?                     @db.Decimal(14, 2) // paid back at settlement
+  interestPaid  Decimal?                     @db.Decimal(14, 2) // financier interest paid at settlement
+  createdBy     String?
+  createdAt     DateTime                     @default(now())
+  updatedAt     DateTime                     @updatedAt
+  mappings      FinancierCollateralMapping[]
+
+  @@index([financierName])
+  @@index([status])
+}
+
+/// Bridge: which original collateral sits under which financier ticket, and the
+/// financier's own sr no. for it. Sr nos. run per financier (1, 2, 3 … across
+/// all of that financier's tickets) and are never reused.
+model FinancierCollateralMapping {
+  id              String                @id @default(cuid())
+  ticketId        String
+  ticket          FinancierGirviTicket  @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  collateralId    String
+  collateral      Collateral            @relation(fields: [collateralId], references: [id], onDelete: Cascade)
+  financierItemNo Int
+  // Each item is its own loan with the financier: its own principal, its own
+  // interest (principal × ticket rate% × days ÷ 365), payments and settlement.
+  principal       Decimal               @default(0) @db.Decimal(14, 2)
+  status          FinancierTicketStatus @default(ACTIVE)
+  settledAt       DateTime?
+  payments        FinancierPayment[]
+
+  @@unique([ticketId, financierItemNo])
+  @@unique([ticketId, collateralId])
+  @@index([collateralId])
+  @@index([status])
+}
+
+/// Money paid out to a financier for one item (Sr No.) — the shop's side of
+/// "Money In": INTEREST (covering some days at a yearly rate) or MUDDAL
+/// (principal). Same rules as customers paying the shop: interest = outstanding
+/// principal × rate% × months; muddal only once every interest month is paid.
+model FinancierPayment {
+  id           String                     @id @default(cuid())
+  mappingId    String
+  mapping      FinancierCollateralMapping @relation(fields: [mappingId], references: [id], onDelete: Cascade)
+  type         FinancierPaymentType
+  amount       Decimal                    @db.Decimal(14, 2) // hardCash + eMoney
+  hardCash     Decimal                    @default(0) @db.Decimal(14, 2)
+  eMoney       Decimal                    @default(0) @db.Decimal(14, 2) // UPI / bank portion
+  days         Int? // INTEREST: days of interest this payment covers
+  interestRate Decimal?                   @db.Decimal(5, 2) // INTEREST: rate used (% per year)
+  date         DateTime
+  note         String?
+  createdBy    String?
+  createdAt    DateTime                   @default(now())
+
+  @@index([mappingId])
+}
+
+enum FinancierPaymentType {
+  INTEREST
+  MUDDAL
+}
+
+enum FinancierTicketStatus {
+  ACTIVE
+  SETTLED
+}

@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: crm_mayur_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mayur
+      POSTGRES_PASSWORD: mayur_pass
+      POSTGRES_DB: crm_mayur
+    ports:
+      - "5433:5432"
+    volumes:
+      - crm_mayur_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mayur -d crm_mayur"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  crm_mayur_pgdata:
