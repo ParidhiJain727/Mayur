@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
-import { signSession, setSessionCookie } from "@/lib/auth";
+import { signSession, setSessionCookie, clearSessionCookie } from "@/lib/auth";
 import { clientIp, lockedForSeconds, recordFailure, recordSuccess } from "@/lib/loginThrottle";
 
 // A real hash to compare against when the username does not exist (keeps timing even).
@@ -51,6 +51,10 @@ export async function POST(req: Request) {
   // Stored in the cookie for this user's role, so signing in here never
   // disturbs a different role signed in on another tab.
   await setSessionCookie(token, user.role);
+  // Owner and employee are the same CRM, so only one may be signed in per browser.
+  // Otherwise a leftover owner cookie would keep showing the owner view to an employee.
+  if (user.role === "staff") await clearSessionCookie("admin");
+  if (user.role === "admin") await clearSessionCookie("staff");
 
   return NextResponse.json({ ok: true, role: user.role });
 }
