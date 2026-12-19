@@ -11,6 +11,8 @@ import StatusBadge from "@/components/StatusBadge";
 import VaultBadge from "@/components/VaultBadge";
 import SettleModal from "@/components/collateral/SettleModal";
 import AdvanceModal from "@/components/collateral/AdvanceModal";
+import { LoanEditButton, ItemsEditButton } from "@/components/edit/LoanEdit";
+import { TxnEditButton } from "@/components/edit/TxnEdit";
 import {
   ArrowLeft,
   MoneyInIcon,
@@ -111,7 +113,19 @@ export default function CollateralView({ detail }: { detail: Detail }) {
       </Link>
 
       {/* Header */}
-      <div className="card p-6">
+      <div className="card relative p-6 sm:pr-14">
+        <LoanEditButton
+          loan={{
+            id: detail.id,
+            identifier: detail.identifier,
+            customerName: detail.customerName,
+            borrowingDate: detail.borrowingDate,
+            amountLended: detail.amountLended,
+            advancesTotal: detail.advancesTotal,
+            interestRate: detail.interestRate ?? null,
+            note: detail.note ?? null,
+          }}
+        />
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
             <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gray-900 text-2xl font-bold uppercase text-white">
@@ -303,7 +317,22 @@ export default function CollateralView({ detail }: { detail: Detail }) {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
         {/* Items held */}
-        <div className="card p-5 lg:col-span-2">
+        <div className="card relative p-5 lg:col-span-2">
+          <ItemsEditButton
+            collateralId={detail.id}
+            identifier={detail.identifier}
+            customerName={detail.customerName}
+            goldWeight={detail.goldWeight}
+            silverWeight={detail.silverWeight}
+            items={detail.items.map((it) => ({
+              metal: it.metal,
+              type: it.type,
+              weight: it.weight,
+              purity: it.purity ?? null,
+              quantity: it.quantity,
+              note: it.note,
+            }))}
+          />
           <h2 className="mb-4 text-base font-bold">{t("col.items")}</h2>
           {detail.items.length === 0 ? (
             <p className="py-6 text-center text-sm text-gray-400">{t("col.noItems")}</p>
@@ -419,6 +448,21 @@ export default function CollateralView({ detail }: { detail: Detail }) {
                       {isTopup ? "−" : "+"}
                       {formatINR(tx.amount)}
                     </span>
+                    <TxnEditButton
+                      label={chipLabel}
+                      tx={{
+                        id: tx.id,
+                        type: tx.type,
+                        amount: tx.amount,
+                        eMoney: tx.eMoney ?? 0,
+                        date: tx.date,
+                        note: tx.note,
+                        months: tx.months ?? null,
+                        periods: tx.periods ?? null,
+                        periodsPerMonth: tx.periodsPerMonth ?? null,
+                        interestRate: tx.interestRate ?? null,
+                      }}
+                    />
                   </li>
                 );
               })}

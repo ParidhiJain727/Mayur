@@ -7,6 +7,7 @@ import { DateText } from "@/components/DateText";
 import StatCard from "@/components/StatCard";
 import StatusBadge from "@/components/StatusBadge";
 import VaultBadge from "@/components/VaultBadge";
+import CustomerEdit from "@/components/edit/CustomerEdit";
 import {
   WalletIcon,
   CoinsIcon,
@@ -71,7 +72,8 @@ export default function ProfileView({ profile }: { profile: Profile }) {
       </Link>
 
       {/* Header card */}
-      <div className="card p-6">
+      <div className="card relative p-6 sm:pr-14">
+        <CustomerEdit customer={profile} />
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
             <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-blue-500 text-xl font-bold text-white">

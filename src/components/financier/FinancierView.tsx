@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useI18n } from "@/i18n/provider";
 import { formatDateIN, formatINR, formatWeight, todayInputValue } from "@/lib/format";
-import { dailyInterest, interestDays } from "@/lib/financier";
+import { avgPurity, dailyInterest, interestDays, isPartial, sumHoldings, type Holdings } from "@/lib/financier";
 import type {
   FinancierGroup,
   FinancierItemRow,
@@ -17,6 +17,7 @@ import { DateText } from "@/components/DateText";
 import VyapariBadge from "@/components/VyapariBadge";
 import KindToggle, { type Kind } from "@/components/KindToggle";
 import CashSplitFields from "@/components/CashSplitFields";
+import { FinancierEditButton } from "@/components/edit/FinancierEdit";
 import { useRowHover, type TipLine } from "@/components/gold/HuidTooltip";
 import {
   HandshakeIcon,
@@ -40,6 +41,60 @@ const weightText = (g: number, s: number, t: T) =>
   [g ? `${formatWeight(g)} ${t("fin.gold").toLowerCase()}` : null, s ? `${formatWeight(s)} ${t("fin.silver").toLowerCase()}` : null]
     .filter(Boolean)
     .join(" · ") || "—";
+
+/** Weight, fine and average purity for one metal; flags pieces that have no purity yet. */
+function MetalLine({
+  label,
+  weight,
+  fine,
+  covered,
+  t,
+}: {
+  label: string;
+  weight: number;
+  fine: number;
+  covered: number;
+  t: T;
+}) {
+  if (!weight) return null;
+  const pur = avgPurity(fine, covered);
+  return (
+    <div className="text-sm text-gray-700">
+      <span className="text-gray-500">{label}</span> <span className="font-bold">{formatWeight(weight)}</span>
+      <span className="text-gray-400"> · </span>
+      <span className="text-gray-500">{t("fin.fineLabel")}</span>{" "}
+      <span className="font-bold">{covered > 0 ? formatWeight(fine) : "—"}</span>
+      {pur !== null && <span className="text-gray-500"> · {fmt2(pur)}%</span>}
+      {isPartial(weight, covered) && (
+        <span
+          title={t("fin.partialHint")}
+          className="ml-1.5 cursor-help rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-700 ring-1 ring-amber-200"
+        >
+          {t("fin.partial")}
+        </span>
+      )}
+    </div>
+  );
+}
+
+const hold = (rows: Holdings[]) => sumHoldings(rows);
+
+/** Compact "fine (purity%)" for a table cell. */
+function fineCell(h: Holdings, t: T) {
+  const parts: string[] = [];
+  const one = (w: number, fine: number, cov: number, name: string) => {
+    if (!w) return;
+    const pur = avgPurity(fine, cov);
+    parts.push(
+      cov > 0
+        ? `${formatWeight(fine)}${pur !== null ? ` (${fmt2(pur)}%)` : ""}${isPartial(w, cov) ? " *" : ""}`
+        : `— ${name}`
+    );
+  };
+  one(h.goldWeight, h.goldFine, h.goldCovered, t("fin.gold").toLowerCase());
+  one(h.silverWeight, h.silverFine, h.silverCovered, t("fin.silver").toLowerCase());
+  return parts.length ? parts.join(" · ") : "—";
+}
 
 /**
  * Financier: the shop borrowing against collaterals it holds (re-pledging).
@@ -106,6 +161,8 @@ export default function FinancierView({ data }: { data: FinancierPageData }) {
         ))}
       </div>
 
+      <HoldingsSummary active={active} vault={data.vault} />
+
       <div className="flex flex-wrap gap-1 rounded-xl border border-[var(--border)] bg-white p-1">
         {tabBtn("forward", t("fin.tabForward"), data.vault.length)}
         {tabBtn("active", t("fin.tabActive"), active.length)}
@@ -125,6 +182,7 @@ export default function FinancierView({ data }: { data: FinancierPageData }) {
           <Empty text={t("fin.noActive")} />
         ) : (
           <div className="space-y-5">
+            <FinancierOverview groups={only("ACTIVE")} />
             {data.groups.filter((g) => g.items.some((i) => i.status === "ACTIVE")).map((g) => (
               <ActiveGroup key={g.name} group={g} onPay={setPaying} />
             ))}
@@ -300,6 +358,8 @@ function ForwardPanel({
                 selected.reduce((n, c) => n + c.silverWeight, 0),
                 t
               )}
+              {" · "}
+              {t("fin.fineLabel")} {fineCell(hold(selected), t)}
             </span>
           )}
         </span>
@@ -599,6 +659,138 @@ function SettledTag({ it }: { it: FinancierItemRow }) {
   );
 }
 
+const rowHold = (r: Holdings & { goldWeight: number; silverWeight: number }): Holdings => r;
+
+function SummaryCard({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="card p-4">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{label}</p>
+      <div className="mt-1 space-y-0.5">{children}</div>
+    </div>
+  );
+}
+
+/** Second row of cards: what is owed, and how much metal is out / in the vault. */
+function HoldingsSummary({ active, vault }: { active: FinancierItemRow[]; vault: VaultCollateral[] }) {
+  const { t } = useI18n();
+  const out = hold(active);
+  const inVault = hold(vault);
+  const owed = active.reduce((n, x) => n + x.outstanding, 0);
+  const due = active.reduce((n, x) => n + x.interestDue, 0);
+  const none = <p className="text-sm text-gray-400">—</p>;
+  const lines = (h: Holdings, metal: "gold" | "silver" | "both") => (
+    <>
+      {(metal === "gold" || metal === "both") && (
+        <MetalLine label={t("fin.gold")} weight={h.goldWeight} fine={h.goldFine} covered={h.goldCovered} t={t} />
+      )}
+      {(metal === "silver" || metal === "both") && (
+        <MetalLine label={t("fin.silver")} weight={h.silverWeight} fine={h.silverFine} covered={h.silverCovered} t={t} />
+      )}
+    </>
+  );
+  return (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <SummaryCard label={t("fin.sTotalDue")}>
+        <p className="text-xl font-bold">{inr(owed + due)}</p>
+        <p className="text-xs text-gray-500">
+          {t("fin.sTotalDueSub", { principal: inr(owed), interest: inr(due) })}
+        </p>
+      </SummaryCard>
+      <SummaryCard label={t("fin.sGoldOut")}>{out.goldWeight ? lines(out, "gold") : none}</SummaryCard>
+      <SummaryCard label={t("fin.sSilverOut")}>{out.silverWeight ? lines(out, "silver") : none}</SummaryCard>
+      <SummaryCard label={t("fin.sVaultHold")}>
+        {inVault.goldWeight || inVault.silverWeight ? lines(inVault, "both") : none}
+      </SummaryCard>
+    </div>
+  );
+}
+
+/** One row per financier plus a grand total: metal held, fine, rate and money owed. */
+function FinancierOverview({ groups }: { groups: FinancierGroup[] }) {
+  const { t } = useI18n();
+  const rows = groups.map((g) => {
+    const open = g.items.filter((i) => i.status === "ACTIVE");
+    const owed = open.reduce((n, i) => n + i.outstanding, 0);
+    const due = open.reduce((n, i) => n + i.interestDue, 0);
+    const rate = owed > 0 ? open.reduce((n, i) => n + i.outstanding * i.ratePa, 0) / owed : 0;
+    return { name: g.name, count: open.length, h: hold(open), owed, due, rate };
+  });
+  if (rows.length === 0) return null;
+  const all = hold(rows.map((r) => r.h));
+  const owedAll = rows.reduce((n, r) => n + r.owed, 0);
+  const dueAll = rows.reduce((n, r) => n + r.due, 0);
+  const rateAll = owedAll > 0 ? rows.reduce((n, r) => n + r.owed * r.rate, 0) / owedAll : 0;
+  const metal = (w: number, fine: number, cov: number) => {
+    if (!w) return <span className="text-gray-300">—</span>;
+    const pur = avgPurity(fine, cov);
+    return (
+      <>
+        <span className="font-semibold">{formatWeight(fine)}</span>
+        {pur !== null && <span className="ml-1 text-xs text-gray-400">({fmt2(pur)}%)</span>}
+        {isPartial(w, cov) && <span title={t("fin.partialHint")} className="ml-1 cursor-help text-amber-600">*</span>}
+      </>
+    );
+  };
+  const cell = "whitespace-nowrap px-3 py-2.5 text-right";
+  return (
+    <div className="card overflow-hidden" data-overview>
+      <div className="border-b border-[var(--border)] px-5 py-3">
+        <h3 className="font-bold">{t("fin.overviewTitle")}</h3>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[980px] text-sm">
+          <thead className="whitespace-nowrap bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+            <tr>
+              <th className="px-3 py-2">{t("fin.financierCol")}</th>
+              <th className="px-3 py-2 text-right">{t("fin.itemsCol")}</th>
+              <th className="px-3 py-2 text-right">{t("fin.gold")}</th>
+              <th className="px-3 py-2 text-right">{t("fin.goldFineCol")}</th>
+              <th className="px-3 py-2 text-right">{t("fin.silver")}</th>
+              <th className="px-3 py-2 text-right">{t("fin.silverFineCol")}</th>
+              <th className="px-3 py-2 text-right">{t("fin.avgRate")}</th>
+              <th className="px-3 py-2 text-right">{t("fin.principalOut")}</th>
+              <th className="px-3 py-2 text-right">{t("fin.interestDue")}</th>
+              <th className="px-3 py-2 text-right">{t("fin.totalDue")}</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--border)]">
+            {rows.map((r) => (
+              <tr key={r.name}>
+                <td className="px-3 py-2.5 font-semibold">{r.name}</td>
+                <td className={cell}>{r.count}</td>
+                <td className={cell}>{r.h.goldWeight ? formatWeight(r.h.goldWeight) : <span className="text-gray-300">—</span>}</td>
+                <td className={cell}>{metal(r.h.goldWeight, r.h.goldFine, r.h.goldCovered)}</td>
+                <td className={cell}>{r.h.silverWeight ? formatWeight(r.h.silverWeight) : <span className="text-gray-300">—</span>}</td>
+                <td className={cell}>{metal(r.h.silverWeight, r.h.silverFine, r.h.silverCovered)}</td>
+                <td className={cell}>{fmt2(r.rate)}%</td>
+                <td className={`${cell} font-semibold`}>{formatINR(r.owed)}</td>
+                <td className={`${cell} font-semibold text-orange-700`}>{formatINR(r.due)}</td>
+                <td className={`${cell} font-bold`}>{formatINR(r.owed + r.due)}</td>
+              </tr>
+            ))}
+          </tbody>
+          {rows.length > 1 && (
+            <tfoot>
+              <tr className="border-t-2 border-gray-200 bg-gray-50 font-bold">
+                <td className="px-3 py-2.5">{t("fin.totalRow")}</td>
+                <td className={cell}>{rows.reduce((n, r) => n + r.count, 0)}</td>
+                <td className={cell}>{all.goldWeight ? formatWeight(all.goldWeight) : "—"}</td>
+                <td className={cell}>{metal(all.goldWeight, all.goldFine, all.goldCovered)}</td>
+                <td className={cell}>{all.silverWeight ? formatWeight(all.silverWeight) : "—"}</td>
+                <td className={cell}>{metal(all.silverWeight, all.silverFine, all.silverCovered)}</td>
+                <td className={cell}>{fmt2(rateAll)}%</td>
+                <td className={cell}>{formatINR(owedAll)}</td>
+                <td className={`${cell} text-orange-700`}>{formatINR(dueAll)}</td>
+                <td className={cell}>{formatINR(owedAll + dueAll)}</td>
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+    </div>
+  );
+}
+
 /** All of a financier's active items (Sr Nos.) together, each its own loan. */
 function ActiveGroup({ group, onPay }: { group: FinancierGroup; onPay: (i: FinancierItemRow) => void }) {
   const { t } = useI18n();
@@ -606,6 +798,7 @@ function ActiveGroup({ group, onPay }: { group: FinancierGroup; onPay: (i: Finan
   const closed = group.items.length - open.length;
   const owed = open.reduce((n, i) => n + i.outstanding, 0);
   const due = open.reduce((n, i) => n + i.interestDue, 0);
+  const h = hold(open);
   const hover = useRowHover({ large: true });
   return (
     <div className="card overflow-hidden" data-financier={group.name}>
@@ -618,6 +811,10 @@ function ActiveGroup({ group, onPay }: { group: FinancierGroup; onPay: (i: Finan
               ? t("fin.groupItemsSplit", { open: open.length, settled: closed })
               : t("fin.groupItems", { count: group.items.length })}
           </p>
+          <div className="mt-1.5 space-y-0.5">
+            <MetalLine label={t("fin.gold")} weight={h.goldWeight} fine={h.goldFine} covered={h.goldCovered} t={t} />
+            <MetalLine label={t("fin.silver")} weight={h.silverWeight} fine={h.silverFine} covered={h.silverCovered} t={t} />
+          </div>
         </div>
         <div className="flex flex-wrap gap-5 text-right text-sm">
           <div>
@@ -635,13 +832,14 @@ function ActiveGroup({ group, onPay }: { group: FinancierGroup; onPay: (i: Finan
         </div>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[1040px] text-sm">
+        <table className="w-full min-w-[1160px] text-sm">
           <thead className="whitespace-nowrap bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
             <tr>
               <th className="px-3 py-2">{t("fin.srNo")}</th>
               <th className="px-3 py-2">{t("fin.customer")}</th>
               <th className="px-3 py-2">{t("fin.originalId")}</th>
               <th className="px-3 py-2 text-right">{t("fin.weight")}</th>
+              <th className="px-3 py-2 text-right">{t("col.fine")}</th>
               <th className="px-3 py-2">{t("fin.borrowedOn")}</th>
               <th className="px-3 py-2 text-right">{t("fin.ratePaShort")}</th>
               <th className="px-3 py-2 text-right">{t("fin.principalOut")}</th>
@@ -676,6 +874,7 @@ function ActiveGroup({ group, onPay }: { group: FinancierGroup; onPay: (i: Finan
                   <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs">
                     {weightText(it.goldWeight, it.silverWeight, t)}
                   </td>
+                  <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs">{fineCell(rowHold(it), t)}</td>
                   <td className="whitespace-nowrap px-3 py-2.5">
                     <DateText value={it.date} />
                   </td>
@@ -707,6 +906,7 @@ function ActiveGroup({ group, onPay }: { group: FinancierGroup; onPay: (i: Finan
                 <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs text-gray-600">
                   {weightText(it.goldWeight, it.silverWeight, t)}
                 </td>
+                <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs text-gray-600">{fineCell(rowHold(it), t)}</td>
                 <td className="whitespace-nowrap px-3 py-2.5">
                   <DateText value={it.date} />
                 </td>
@@ -721,6 +921,19 @@ function ActiveGroup({ group, onPay }: { group: FinancierGroup; onPay: (i: Finan
                 <td className="px-3 py-2.5 text-right font-semibold text-orange-700">{formatINR(it.interestDue)}</td>
                 <td className="px-3 py-2.5 text-right font-bold">{formatINR(it.outstanding + it.interestDue)}</td>
                 <td className="px-4 py-2 text-right">
+                  <span className="inline-flex items-center gap-2">
+                  <FinancierEditButton
+                    item={{
+                      id: it.id,
+                      srNo: it.srNo,
+                      financierName: it.financierName,
+                      customerName: it.customerName,
+                      identifier: it.identifier,
+                      date: it.date,
+                      ratePa: it.ratePa,
+                      principal: it.principal,
+                    }}
+                  />
                   <button
                     type="button"
                     className="btn-danger whitespace-nowrap !px-3 !py-1.5 text-xs"
@@ -736,6 +949,7 @@ function ActiveGroup({ group, onPay }: { group: FinancierGroup; onPay: (i: Finan
                       <span className="rounded-full bg-white/25 px-1.5">{it.payments.length}</span>
                     )}
                   </button>
+                  </span>
                 </td>
               </tr>
               )

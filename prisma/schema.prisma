@@ -550,3 +550,18 @@ enum FinancierTicketStatus {
   ACTIVE
   SETTLED
 }
+
+/// The owner's corrections to recorded data: what was changed, from what to
+/// what, and by whom. Written in the same transaction as the edit itself.
+model EditLog {
+  id        String   @id @default(cuid())
+  entity    String // customer | loan | items | payment | financier
+  entityId  String
+  label     String // readable, e.g. "Ramesh Kumar · loan A"
+  changes   Json // [{ field, from, to }]
+  editedBy  String
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}

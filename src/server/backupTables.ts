@@ -36,6 +36,7 @@ export const BACKUP_TABLES = [
   { key: "sales", model: "sale" },
   { key: "miscTransactions", model: "miscTransaction" },
   { key: "purchaseProofs", model: "purchaseProof" },
+  { key: "editLogs", model: "editLog" },
 ] as const;
 
 export type BackupTableKey = (typeof BACKUP_TABLES)[number]["key"];

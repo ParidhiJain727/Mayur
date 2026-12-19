@@ -13,6 +13,7 @@ import {
   MoneyInIcon,
   UsersIcon,
   LogoutIcon,
+  PencilIcon,
   ChevronDown,
   HandshakeIcon,
   BoxesIcon,
@@ -127,6 +128,16 @@ export default function NavBar({
                   onClick={() => setMenuOpen(false)}
                 />
                 <div className="absolute right-0 z-20 mt-2 w-60 overflow-hidden rounded-xl border border-[var(--border)] bg-white shadow-lg">
+                  {!isStaff && (
+                    <Link
+                      href="/edits"
+                      onClick={() => setMenuOpen(false)}
+                      className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm font-medium text-gray-700 hover:bg-gray-50"
+                    >
+                      <PencilIcon width={16} height={16} />
+                      {t("nav.edits")}
+                    </Link>
+                  )}
                   <AnotherSectionLink onClick={() => setMenuOpen(false)} />
                   <button
                     type="button"

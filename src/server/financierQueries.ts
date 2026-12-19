@@ -1,13 +1,33 @@
 import { prisma } from "@/lib/prisma";
 import { toNumber } from "@/lib/format";
-import { dailyInterest, interestDays } from "@/lib/financier";
+import { dailyInterest, interestDays, type Holdings } from "@/lib/financier";
+
+type Piece = { metal: string; weight: Parameters<typeof toNumber>[0]; purity: Parameters<typeof toNumber>[0] };
+
+/** Fine (weight x purity%) and the grams that have a purity, per metal — same rule as the collateral page. */
+function fineOf(pieces: Piece[]): Pick<Holdings, "goldFine" | "silverFine" | "goldCovered" | "silverCovered"> {
+  const out = { goldFine: 0, silverFine: 0, goldCovered: 0, silverCovered: 0 };
+  for (const p of pieces) {
+    const w = toNumber(p.weight);
+    if (!w || p.purity === null || p.purity === undefined) continue;
+    const fine = (w * toNumber(p.purity)) / 100;
+    if (p.metal === "GOLD") {
+      out.goldFine += fine;
+      out.goldCovered += w;
+    } else if (p.metal === "SILVER") {
+      out.silverFine += fine;
+      out.silverCovered += w;
+    }
+  }
+  return out;
+}
 
 // Financier (re-pledging): the shop as a borrower. Every forwarded item
 // (Sr No.) is its own loan with the financier — own principal, daily interest
 // at the financier's yearly rate, own payments and settlement. Plain,
 // serialisable shapes.
 
-export interface VaultCollateral {
+export interface VaultCollateral extends Pick<Holdings, "goldFine" | "silverFine" | "goldCovered" | "silverCovered"> {
   id: string;
   identifier: string;
   customerId: string;
@@ -32,7 +52,7 @@ export interface FinancierPaymentRow {
   note: string | null;
 }
 
-export interface FinancierItemRow {
+export interface FinancierItemRow extends Pick<Holdings, "goldFine" | "silverFine" | "goldCovered" | "silverCovered"> {
   id: string; // mapping id
   ticketId: string;
   srNo: number;
@@ -84,6 +104,7 @@ export async function getFinancierPage() {
         borrowingDate: true,
         customer: { select: { id: true, name: true, isVyapari: true } },
         transactions: { where: { type: "MUDDAL" }, select: { amount: true } },
+        items: { select: { metal: true, weight: true, purity: true } },
       },
     }),
     prisma.financierCollateralMapping.findMany({
@@ -96,6 +117,7 @@ export async function getFinancierPage() {
             status: true,
             goldWeight: true,
             silverWeight: true,
+            items: { select: { metal: true, weight: true, purity: true } },
             customer: { select: { id: true, name: true, isVyapari: true } },
           },
         },
@@ -118,6 +140,7 @@ export async function getFinancierPage() {
         outstanding: Math.max(0, lent - paid),
         goldWeight: toNumber(c.goldWeight),
         silverWeight: toNumber(c.silverWeight),
+        ...fineOf(c.items),
         borrowingDate: c.borrowingDate.toISOString(),
       };
     })
@@ -154,6 +177,7 @@ export async function getFinancierPage() {
       isVyapari: m.collateral.customer.isVyapari,
       goldWeight: toNumber(m.collateral.goldWeight),
       silverWeight: toNumber(m.collateral.silverWeight),
+      ...fineOf(m.collateral.items),
       date: m.ticket.date.toISOString(),
       ratePa,
       principal,
